@@ -1,0 +1,138 @@
+---
+title: "Weight Lifting Project"
+author: "Saanie Zahra Naqvi"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    df_print: paged
+---
+
+```{r config, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Background
+
+Using wearable devices such as **Jawbone Up**, **Nike FuelBand**, and **Fitbit**, it is now possible to collect inexpensive, high-frequency motion data.  
+This project uses accelerometer data from six participants performing barbell lifts in five different ways (one correct, four incorrect).  
+The goal is to predict the **manner of exercise** (`classe` variable) using machine learning algorithms.
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.width = 6,
+  fig.height = 4
+)
+set.seed(12345)
+```
+
+# Load Required Libraries
+
+```{r}
+needed <- c("caret", "randomForest", "rpart", "rpart.plot",
+            "corrplot", "doParallel", "e1071")
+to_install <- needed[!needed %in% installed.packages()[, "Package"]]
+if (length(to_install)) install.packages(to_install, repos = "https://cloud.r-project.org")
+
+lapply(needed, library, character.only = TRUE)
+```
+
+# Load and Clean Data
+
+```{r}
+trainURL <- "https://d396qusza40orc.cloudfront.net/predmachlearn/pml-training.csv"
+testURL  <- "https://d396qusza40orc.cloudfront.net/predmachlearn/pml-testing.csv"
+
+training <- read.csv(url(trainURL))
+testing  <- read.csv(url(testURL))
+
+meta_cols <- c("X","user_name","raw_timestamp_part_1","raw_timestamp_part_2",
+               "cvtd_timestamp","new_window","num_window")
+training <- training[, !(names(training) %in% meta_cols)]
+testing  <- testing[, !(names(testing) %in% meta_cols)]
+
+good_cols <- names(training)[colSums(is.na(training) | training == "") == 0]
+training <- training[, good_cols]
+testing  <- testing[, intersect(good_cols, names(testing))]
+
+training$classe <- as.factor(training$classe)
+```
+
+# Partition Data
+
+```{r}
+inTrain <- createDataPartition(training$classe, p = 0.7, list = FALSE)
+trainData <- training[inTrain, ]
+validData <- training[-inTrain, ]
+```
+
+# Train Random Forest Model
+
+```{r}
+registerDoSEQ()  # Disable parallel backend (runs sequentially)
+ctrl <- trainControl(method = "cv", number = 3, allowParallel = FALSE)
+rfModel <- train(
+  classe ~ ., 
+  data = trainData, 
+  method = "rf",
+  trControl = ctrl,
+  ntree = 100,      # smaller number of trees = faster, stable
+  importance = TRUE
+)
+rfModel
+```
+
+# Evaluate Model
+
+```{r}
+predRF <- predict(rfModel, validData)
+confMat <- confusionMatrix(predRF, validData$classe)
+confMat
+```
+
+# Variable Importance Plot
+
+```{r}
+# Clean variable importance plot (Top 20)
+var_imp <- importance(rfModel$finalModel)
+var_imp_df <- data.frame(
+  Variable = rownames(var_imp),
+  Importance = var_imp[, 1]
+)
+
+# Select the top 20 most important predictors
+top_vars <- var_imp_df[order(var_imp_df$Importance, decreasing = TRUE), ][1:20, ]
+
+# Plot nicely with ggplot2
+library(ggplot2)
+ggplot(top_vars, aes(x = reorder(Variable, Importance), y = Importance)) +
+  geom_bar(stat = "identity", fill = "steelblue") +
+  coord_flip() +
+  labs(title = "Top 20 Most Important Variables (Random Forest)",
+       x = "Variable", y = "Importance") +
+  theme_minimal(base_size = 10)
+
+```
+
+# Predict on Test Set
+
+```{r}
+predTest <- predict(rfModel, testing)
+answers <- as.character(predTest)
+answers
+```
+
+# Summary
+
+- Training Accuracy: `r round(max(rfModel$results$Accuracy), 4)`
+- Validation Accuracy: `r round(confMat$overall["Accuracy"], 4)`
+- Estimated Out-of-Sample Error: `r round(1 - confMat$overall["Accuracy"], 4)`
+
+# Session Info
+
+```{r}
+sessionInfo()
+```
